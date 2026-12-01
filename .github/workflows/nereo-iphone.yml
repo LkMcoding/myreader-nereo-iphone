@@ -1,0 +1,74 @@
+name: Compila Nereo per iPhone
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: Esegui anche i test automatici (richiede piu tempo)
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nereo-iphone
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      RUN_TESTS: ${{ inputs.run_tests }}
+    steps:
+      - name: Scarica il progetto
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verifica ed estrai il pacchetto
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path, PurePosixPath
+          import hashlib, zipfile
+          archive = Path("MyReader_Nereo_iPhone_Prototipo_0.1.zip")
+          expected = "feb54174f871c9a771e5337ff35598286e65942da7fee50e92f5dabdecded09b"
+          if not archive.is_file():
+              raise SystemExit("Carica lo ZIP dei sorgenti nella pagina principale del repository, senza estrarlo.")
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+              raise SystemExit("ZIP diverso da quello previsto: carica il file originale del kit.")
+          with zipfile.ZipFile(archive) as z:
+              for name in z.namelist():
+                  p = PurePosixPath(name)
+                  if p.is_absolute() or ".." in p.parts or "\\" in name or p.parts[0] != "MyReader_Nereo_iPhone_Prototipo_0.1":
+                      raise SystemExit("Percorso ZIP non valido.")
+              z.extractall(".")
+          PYTHON
+      - name: Controlla i sorgenti
+        working-directory: MyReader_Nereo_iPhone_Prototipo_0.1
+        run: python3 tools/check_release_sources.py
+      - name: Compila, verifica e prepara IPA
+        working-directory: MyReader_Nereo_iPhone_Prototipo_0.1
+        run: bash tools/build_iphone.sh
+      - name: File per installazione da Windows
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Nereo-iPhone-per-Windows
+          path: |
+            MyReader_Nereo_iPhone_Prototipo_0.1/output/Nereo-iPhone.ipa
+            MyReader_Nereo_iPhone_Prototipo_0.1/output/Nereo-iPhone.ipa.sha256
+            MyReader_Nereo_iPhone_Prototipo_0.1/output/INSTALLA_DA_WINDOWS.txt
+            MyReader_Nereo_iPhone_Prototipo_0.1/output/ipa-verification.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Conserva il log anche in caso di errore
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Nereo-log-compilazione
+          path: MyReader_Nereo_iPhone_Prototipo_0.1/build-logs/
+          if-no-files-found: warn
+          retention-days: 7
